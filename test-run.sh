@@ -20,4 +20,4 @@ for arg in "$@"; do
 done
 
 # Run the cargo command with all arguments
-cargo run --profile dev-rel -- "$@"
+cargo run --locked --profile dev-rel -- "$@"

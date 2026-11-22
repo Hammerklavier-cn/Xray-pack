@@ -5,4 +5,4 @@ RUSTFLAGS=${RUSTFLAGS:-"-C target-cpu=native"}
 
 export CFLAGS CXXFLAGS RUSTFLAGS
 
-cargo install --path .
+cargo install --locked --path .
