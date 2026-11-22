@@ -50,13 +50,14 @@ If applicable, please add screenshots to demonstrate the changes:
 - [ ] 我已阅读项目的 [贡献指南](CONTRIBUTING.md) / I have read the project's [contributing guidelines](CONTRIBUTING.md)
 - [ ] 代码遵循项目的代码风格 / Code follows the project's style guidelines
 - [ ] 我已对我的代码进行了自检 / I have performed a self-review of my code
-- [ ] 代码已通过 `cargo clippy` 检查 / Code passes `cargo clippy`
-- [ ] 代码已通过 `cargo fmt` 格式化检查 / Code passes `cargo fmt`
+- [ ] 代码已通过 `cargo clippy --locked --all-targets -- -D warnings` / Code passes clippy
+- [ ] 代码已通过 `cargo fmt --all -- --check` / Code is formatted
 - [ ] 我已添加必要的测试 / I have added tests that prove my fix is effective or that my feature works
 - [ ] 所有测试通过 / All tests pass
-- [ ] 新旧单元测试通过 / New and existing unit tests pass
+- [ ] Codeberg CI 通过 / Codeberg CI passes
 - [ ] 依赖已更新（如需要）/ Dependencies updated if needed
 - [ ] 文档已更新（如需要）/ Documentation updated if needed
+- [ ] 工作流变更时已更新 `CI.md` / `CI.md` updated for workflow changes
 
 ## 额外说明 / Additional Notes
 
