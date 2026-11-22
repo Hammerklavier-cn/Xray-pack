@@ -3,6 +3,10 @@ name = "xray-pack"
 version = "0.4.1"
 edition = "2024"
 description = "Script to build and package Xray-core."
+repository = "https://codeberg.org/Hammerklavier/Xray-pack"
+license = "GPL-3.0-or-later"
+keywords = ["xray", "v2ray", "packaging", "cross-compile"]
+categories = ["command-line-utilities", "development-tools::build-utils"]
 
 [profile.dev-rel]
 inherits = "dev"
@@ -14,16 +18,23 @@ lto = true
 codegen-units = 1
 
 [dependencies]
-clap = { version = "=4.6.3", features = ["derive"] }
-env_logger = "=0.11.11"
+clap = { version = "=4.6.9", features = ["derive"] }
+env_logger = "=0.11.12"
+ferritls-rustls = "0.9.1"
 futures = "=0.3.34"
-log = "=0.4.34"
-reqwest = { version = "=0.13.5", features = ["stream", "socks"] }
-sha2 = "=0.11.0"
+log = "=0.4.35"
+reqwest = { version = "=0.13.5", default-features = false, features = [
+  "http2",
+  "system-proxy",
+  "charset",
+  "stream",
+  "socks",
+  "rustls-no-provider"] }
+sha2 = "=0.11.1"
 thiserror = "=2.0.21"
-tokio = { version = "=1.53.1", features = ["bytes", "fs", "full"] }
+tokio = { version = "=1.54.1", features = ["bytes", "fs", "full"] }
 which = "=8.0.6"
-zip = "=8.6.0"
+zip = { version = "=9.8.1", default-features = false, features = ["aes-crypto", "deflate", "deflate-flate2"] }
 
 [target.'cfg(not(target_os = "darwin"))'.dependencies]
 git2 = { version = "=0.21.0", features = [
@@ -31,11 +42,11 @@ git2 = { version = "=0.21.0", features = [
     "vendored-openssl",
     "https",
 ] }
-openssl-sys = { version = "=0.9.117", features = ["vendored"] }
+openssl-sys = { version = "=0.9.118", features = ["vendored"] }
 
 [target.'cfg(target_os = "darwin")'.dependencies]
 git2 = { version = "=0.21.0", features = [
     "vendored-libgit2",
     "https",
 ] }
-openssl-sys = { version = "=0.9.117" }
+openssl-sys = { version = "=0.9.118" }

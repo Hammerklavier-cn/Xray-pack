@@ -62,6 +62,10 @@ fn check_prerequisites() -> PackResult<()> {
 }
 
 fn main() -> PackResult<()> {
+    // ferritls requires its default crypto provider to be installed before
+    // reqwest performs any TLS operations.
+    let _ = ferritls_rustls::default_provider().install_default();
+
     let args = ARGS.get_or_init(cli::Args::parse);
 
     // Initialize logging.
