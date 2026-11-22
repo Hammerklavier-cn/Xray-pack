@@ -2,6 +2,9 @@
 
 [English](README.md)
 
+[![CI](https://codeberg.org/Hammerklavier/Xray-pack/actions/workflows/ci.yml/badge.svg)](https://codeberg.org/Hammerklavier/Xray-pack/actions/workflows/ci.yml)
+[![Release](https://codeberg.org/Hammerklavier/Xray-pack/badges/release.svg)](https://codeberg.org/Hammerklavier/Xray-pack/releases)
+
 一个基于 Rust 的工具，用于灵活、高性能地编译和打包 [Xray-core](https://github.com/XTLS/Xray-core) 和 [V2Ray-core](https://github.com/v2fly/v2ray-core)。
 
 ## 特性
@@ -17,7 +20,8 @@
 
 ## 依赖
 
-- [Rust](https://www.rust-lang.org/tools/install)（如果你想要从源码编译）
+- [Rust](https://www.rust-lang.org/tools/install)（edition 2024，建议使用较新的 stable 工具链）（如果你想要从源码编译）
+- C 工具链（`gcc`/`clang` 和 `perl`），用于编译 vendored OpenSSL 和 libgit2
 - [Go](https://go.dev/doc/install)（需在 `PATH` 中）
 
 ## 编译&安装
@@ -25,10 +29,17 @@
 命令行中输入：
 
 ```bash
-CFLAGS="-O3 -march=native" CXXFLAGS="-O3 -march=native" RUSTFLAGS="-C target-cpu=native" cargo install --path .
+CFLAGS="-O3 -march=native" CXXFLAGS="-O3 -march=native" RUSTFLAGS="-C target-cpu=native" cargo install --locked --path .
 ```
 
 以安装最优化的程序版本
+
+在 Linux 上，如果已经安装 OpenSSL 开发包，可以设置 `OPENSSL_NO_VENDOR=1`
+直接链接系统 OpenSSL，跳过较慢的 vendored OpenSSL 编译：
+
+```bash
+OPENSSL_NO_VENDOR=1 cargo build --release
+```
 
 ## 使用方法
 
@@ -47,10 +58,10 @@ CFLAGS="-O3 -march=native" CXXFLAGS="-O3 -march=native" RUSTFLAGS="-C target-cpu
   help   打印此消息或给定子命令的帮助信息
 
 选项:
-  -s, --from-source                从源码构建 Xray-core。仓库将下载到当前目录。
+  -s, --from-source                从源码构建 Xray-core。仓库将克隆到临时目录。
   -p, --source-path <SOURCE_PATH>  源码目录路径 [默认: 当前目录]
   -o, --output-path <OUTPUT_PATH>  输出目标目录 [默认: dist]
-      --goos <GOOS>                指定 Go 编译器的 GOOS。这将覆盖 `GOARCH` 和 `go env GOOS` 值。[默认: linux]
+      --goos <GOOS>                指定 Go 编译器的 GOOS。这将覆盖 `GOOS` 和 `go env GOOS` 值。[默认: linux]
       --goarch <GOARCH>            指定 Go 编译器的 GOARCH。这将覆盖 `GOARCH` 和 `go env GOARCH` 值。[默认: amd64]
       --region <REGION>            指定 geo 文件区域 [默认: china-mainland] [可选值: china-mainland, russia, iran]
   -v, --verbose                    启用详细输出
@@ -73,7 +84,7 @@ CFLAGS="-O3 -march=native" CXXFLAGS="-O3 -march=native" RUSTFLAGS="-C target-cpu
 
 选项:
       --gcflags <GCFLAGS>              Go 编译器的 -gcflags 参数 [默认: all:-l=4]
-      --ldflags <LDFLAGS>              Go 编译器的 -ldflags 参数。默认值为 `-X github.com/xtls/xray-core/core.build=${COMMID} -s -w -buildid=`，其中 `COMMID` 为源码的提交哈希。
+      --ldflags <LDFLAGS>              Go 编译器的 -ldflags 参数。默认值为 `-s -w -buildid=`。
       --v2ray-version <V2RAY_VERSION>  指定 v2ray 版本（标签或分支） [默认: master]
   -h, --help                           打印帮助
 ```
@@ -125,7 +136,18 @@ v2ray-{version}-{arch}-{system}.zip
 - 编译后的可执行文件（`xray`/`xray.exe` 对应 Xray，`v2ray`/`v2ray.exe` 对应 V2Ray）
 - `geoip.dat` 和 `geosite.dat`
 - `README.md` 和 `LICENSE`
+- （仅 V2Ray）`v2ray.service` 和 `v2ray@.service`
 - （仅 Windows+Xray）`wintun.dll` 和 `LICENSE-wintun.txt`
+
+## CI / 发布
+
+CI 运行在 [Codeberg](https://codeberg.org/Hammerklavier/Xray-pack/actions) 上，
+使用 Forgejo Actions。Runner 限制、所需 Secrets 和发布流程见 [CI.md](CI.md)。
+
+## 贡献
+
+欢迎在 [Codeberg](https://codeberg.org/Hammerklavier/Xray-pack) 提交 Issue 和
+Pull Request。开发流程和 CI 检查见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证
 
