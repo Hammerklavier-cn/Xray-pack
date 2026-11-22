@@ -1,0 +1,296 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: codeberg-medium
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/catthehacker/ubuntu:rust-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            suffix: linux-amd64-gnu
+          - target: x86_64-unknown-linux-musl
+            suffix: linux-amd64-musl
+
+    env:
+      # LTO is great for end users but makes CI builds needlessly slow and
+      # pushes them over Codeberg's 10 minute job limit.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+    steps:
+      - name: Checkout repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install target toolchain
+        run: rustup target add "${{ matrix.target }}"
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          packages=()
+          command -v perl >/dev/null 2>&1 || packages+=(perl)
+          command -v make >/dev/null 2>&1 || packages+=(make)
+          if [[ "${{ matrix.target }}" == *musl* ]]; then
+            command -v musl-gcc >/dev/null 2>&1 || packages+=(musl-tools)
+          else
+            if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists openssl; then
+              packages+=(libssl-dev pkg-config)
+            fi
+          fi
+
+          if [ "${#packages[@]}" -gt 0 ]; then
+            SUDO=""
+            if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+            $SUDO apt-get update -qq
+            $SUDO apt-get install -y -qq --no-install-recommends "${packages[@]}"
+          fi
+
+      - name: Configure musl compiler
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
+          echo "AR_x86_64_unknown_linux_musl=ar" >> "$GITHUB_ENV"
+
+      - name: Use system OpenSSL on GNU/Linux
+        # Building OpenSSL from source (`vendored`) is very slow. The GNU build
+        # can link the runner's OpenSSL 3 instead; musl keeps the vendored,
+        # fully static build. Set the repository variable VENDOR_OPENSSL=1 to
+        # force a self-contained GNU build again.
+        if: matrix.target == 'x86_64-unknown-linux-gnu' && vars.VENDOR_OPENSSL != '1'
+        run: echo "OPENSSL_NO_VENDOR=1" >> "$GITHUB_ENV"
+
+      - name: Restore Cargo cache
+        uses: https://data.forgejo.org/actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-release-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-${{ matrix.target }}-
+
+      - name: Build binary
+        run: cargo build --locked --release --target "${{ matrix.target }}"
+
+      - name: Smoke test
+        run: "target/${{ matrix.target }}/release/xray-pack --version"
+
+      - name: Show dynamic dependencies (GNU)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: ldd "target/${{ matrix.target }}/release/xray-pack" || true
+
+      - name: Package artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          artifact="xray-pack-${{ matrix.suffix }}"
+          binary="target/${{ matrix.target }}/release/xray-pack"
+
+          install -m 0755 "$binary" "$artifact"
+          tar -czf "$artifact.tar.gz" "$artifact"
+          rm -f "$artifact"
+
+          echo "ARTIFACT=$artifact" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        with:
+          name: ${{ matrix.suffix }}
+          path: xray-pack-${{ matrix.suffix }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # Optional cross builds. Codeberg's hosted runners are Linux/amd64 only, so
+  # macOS/Windows/ARM binaries need a self-hosted runner with Docker (for
+  # `cross`). Set the repository variable CROSS_RUNNER (for example to
+  # `self-hosted`) to enable this job.
+  build-cross:
+    name: Cross-build ${{ matrix.target }}
+    if: ${{ vars.CROSS_RUNNER != '' }}
+    runs-on: ${{ vars.CROSS_RUNNER || 'self-hosted' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - target: aarch64-unknown-linux-gnu
+            suffix: linux-arm64-gnu
+          - target: aarch64-unknown-linux-musl
+            suffix: linux-arm64-musl
+          - target: armv7-unknown-linux-gnueabihf
+            suffix: linux-arm-gnu
+          - target: armv7-unknown-linux-musleabihf
+            suffix: linux-arm-musl
+          - target: riscv64gc-unknown-linux-gnu
+            suffix: linux-riscv64-gnu
+
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+    steps:
+      - name: Checkout repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install cross
+        uses: https://github.com/taiki-e/install-action@cross
+
+      - name: Build binary
+        run: cross build --locked --release --target "${{ matrix.target }}"
+
+      - name: Package artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          artifact="xray-pack-${{ matrix.suffix }}"
+          binary="target/${{ matrix.target }}/release/xray-pack"
+
+          install -m 0755 "$binary" "$artifact"
+          tar -czf "$artifact.tar.gz" "$artifact"
+          rm -f "$artifact"
+
+      - name: Upload artifact
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        with:
+          name: ${{ matrix.suffix }}
+          path: xray-pack-${{ matrix.suffix }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Create release
+    needs: [build, build-cross]
+    if: ${{ always() && needs.build.result == 'success' && (needs.build-cross.result == 'success' || needs.build-cross.result == 'skipped') }}
+    runs-on: codeberg-small
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download artifacts
+        uses: https://code.forgejo.org/forgejo/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Prepare release files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p release-files
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} release-files/ \;
+
+          cd release-files
+          shopt -s nullglob
+          files=(*.tar.gz *.zip)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No release archives were downloaded"
+            exit 1
+          fi
+
+          sha256sum "${files[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Write release notes
+        shell: bash
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## 🎉 xray-pack ${{ forgejo.ref_name }}
+
+          ### 📦 下载 / Downloads
+
+          请根据你的系统选择对应的二进制文件：
+          Please select the binary file corresponding to your system:
+
+          | OS | Architecture | LibC | File |
+          |---|---|---|---|
+          | Linux | x86_64 | glibc | `xray-pack-linux-amd64-gnu.tar.gz` |
+          | Linux | x86_64 | musl | `xray-pack-linux-amd64-musl.tar.gz` |
+
+          > 需要其他平台时，请配置带 Docker 的自托管 Runner 并设置仓库变量
+          > `CROSS_RUNNER`，`build-cross` 任务会构建 ARM64 / ARMv7 / RISC-V 版本。
+          > For other platforms, configure a self-hosted runner with Docker and set
+          > the `CROSS_RUNNER` repository variable; the `build-cross` job will
+          > build ARM64 / ARMv7 / RISC-V binaries.
+
+          **注意 / Note**
+
+          - musl 版本是静态链接的二进制文件，可在任何 Linux 发行版上直接运行。
+          - GNU 版本动态链接构建机的 OpenSSL 3.x；若目标系统只有 OpenSSL 1.1，请使用 musl 版本。
+          - musl builds are statically linked and run on any Linux distribution.
+          - The GNU build dynamically links the build runner's OpenSSL 3.x; use the musl build on systems with OpenSSL 1.1.
+          - 若仓库设置了 `VENDOR_OPENSSL=1`，GNU 版本同样使用 vendored OpenSSL 构建。
+
+          ### 🔐 校验 / Verification
+
+          ```bash
+          sha256sum -c SHA256SUMS
+          ```
+
+          ### 📝 使用说明 / Usage
+
+          请参考 [README.md](https://codeberg.org/${{ forgejo.repository }}/src/branch/main/README.md)。
+          See [README.md](https://codeberg.org/${{ forgejo.repository }}/src/branch/main/README.md).
+          EOF
+
+      - name: Publish release
+        uses: https://code.forgejo.org/actions/forgejo-release@v2
+        with:
+          direction: upload
+          url: ${{ forgejo.server_url }}
+          repo: ${{ forgejo.repository }}
+          tag: ${{ forgejo.ref_name }}
+          title: xray-pack ${{ forgejo.ref_name }}
+          release-dir: release-files
+          release-notes-file: release-notes.md
+          prerelease: "${{ contains(forgejo.ref_name, 'alpha') || contains(forgejo.ref_name, 'beta') || contains(forgejo.ref_name, 'rc') }}"
+          override: "true"
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+  summary:
+    name: Release summary
+    needs: release
+    if: ${{ always() }}
+    runs-on: codeberg-tiny
+    timeout-minutes: 2
+    steps:
+      - name: Write job summary
+        shell: bash
+        run: |
+          {
+            echo "## Release ${{ forgejo.ref_name }}"
+            echo
+            if [ "${{ needs.release.result }}" = "success" ]; then
+              echo "✅ Release published successfully."
+              echo
+              echo "https://codeberg.org/${{ forgejo.repository }}/releases/tag/${{ forgejo.ref_name }}"
+            else
+              echo "❌ Release job finished with status: \`${{ needs.release.result }}\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

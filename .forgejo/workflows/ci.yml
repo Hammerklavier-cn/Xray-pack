@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ forgejo.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  # Use the runner's OpenSSL for lint/test jobs. The release builds keep the
+  # vendored OpenSSL so the published binaries stay self-contained.
+  OPENSSL_NO_VENDOR: "1"
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: codeberg-small
+    timeout-minutes: 5
+    container:
+      image: ghcr.io/catthehacker/ubuntu:rust-latest
+    steps:
+      - name: Checkout code
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  lint-test:
+    name: Clippy & tests
+    runs-on: codeberg-medium
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/catthehacker/ubuntu:rust-latest
+    steps:
+      - name: Checkout code
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore Cargo cache
+        uses: https://data.forgejo.org/actions/cache@v4
+        # The cache is an optimization only. Do not fail the build when the
+        # runner has no cache service configured.
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Ensure system OpenSSL headers
+        run: |
+          if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists openssl; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends libssl-dev pkg-config
+          fi
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --all-targets

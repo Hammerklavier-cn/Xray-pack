@@ -1,0 +1,499 @@
+name: Build Xray/v2ray core bundles
+
+on:
+  workflow_dispatch:
+    inputs:
+      xray_version:
+        description: "Version (tag or branch). Default main; v2ray-core automatically uses master when left at main."
+        required: false
+        default: "main"
+        type: string
+      core_type:
+        description: "Core type to build"
+        required: false
+        default: "xray"
+        type: choice
+        options:
+          - xray
+          - v2ray
+      region:
+        description: "Region for geo files"
+        required: false
+        default: "china-mainland"
+        type: choice
+        options:
+          - china-mainland
+          - russia
+          - iran
+      create_release:
+        description: "Create a Codeberg release with the artifacts"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Release tag (optional, auto-generated if empty: <CORE_TYPE>-latest-<REGION>)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: build-core-${{ inputs.core_type || 'xray' }}-${{ inputs.region || 'china-mainland' }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CGO_ENABLED: "0"
+  CORE_TYPE: ${{ inputs.core_type || 'xray' }}
+  GOEXPERIMENT: "jsonv2,newinliner"
+
+jobs:
+  prepare:
+    name: Build xray-pack
+    runs-on: codeberg-medium
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/catthehacker/ubuntu:rust-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      # Only the internal xray-pack binary is built here. It runs in the same
+      # Ubuntu image family in the build jobs, so the system OpenSSL is fine.
+      OPENSSL_NO_VENDOR: "1"
+    steps:
+      - name: Checkout repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore Cargo cache
+        uses: https://data.forgejo.org/actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-xray-pack-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-xray-pack-
+
+      - name: Build xray-pack
+        run: |
+          if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists openssl; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends libssl-dev pkg-config
+          fi
+          cargo build --locked --release
+          ls -lh target/release/xray-pack
+          file target/release/xray-pack
+          ./target/release/xray-pack --version
+
+      - name: Upload xray-pack binary
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        with:
+          name: xray-pack-binary
+          path: target/release/xray-pack
+          retention-days: 1
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goamd64 && '-' }}${{ matrix.goamd64 }}${{ matrix.goarm && '-v' }}${{ matrix.goarm }}${{ matrix.goarm64 && '-' }}${{ matrix.goarm64 }}${{ matrix.goriscv64 && '-' }}${{ matrix.goriscv64 }}
+    runs-on: codeberg-medium
+    needs: prepare
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          # Linux AMD64 with GOAMD64 levels
+          - goos: linux
+            goarch: amd64
+            goamd64: v2
+          - goos: linux
+            goarch: amd64
+            goamd64: v3
+          - goos: linux
+            goarch: amd64
+            goamd64: v4
+
+          # Linux ARM64
+          - goos: linux
+            goarch: arm64
+            goarm64: v8.0
+          - goos: linux
+            goarch: arm64
+            goarm64: v8.2
+          - goos: linux
+            goarch: arm64
+            goarm64: v9.0
+
+          # Linux ARM with GOARM versions
+          - goos: linux
+            goarch: arm
+            goarm: 5
+          - goos: linux
+            goarch: arm
+            goarm: 6
+          - goos: linux
+            goarch: arm
+            goarm: 7
+
+          # Linux RISC-V64
+          - goos: linux
+            goarch: riscv64
+            goriscv64: rva20u64
+          - goos: linux
+            goarch: riscv64
+            goriscv64: rva22u64
+          - goos: linux
+            goarch: riscv64
+            goriscv64: rva23u64
+
+          # macOS AMD64 with GOAMD64 levels
+          - goos: darwin
+            goarch: amd64
+            goamd64: v2
+          - goos: darwin
+            goarch: amd64
+            goamd64: v3
+
+          # macOS ARM64
+          - goos: darwin
+            goarch: arm64
+            goarm64: v8.0
+          - goos: darwin
+            goarch: arm64
+            goarm64: v8.5
+
+          # Windows AMD64 with GOAMD64 levels
+          - goos: windows
+            goarch: amd64
+            goamd64: v2
+          - goos: windows
+            goarch: amd64
+            goamd64: v3
+          - goos: windows
+            goarch: amd64
+            goamd64: v4
+
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      GOAMD64: ${{ matrix.goamd64 }}
+      GOARM: ${{ matrix.goarm }}
+      GOARM64: ${{ matrix.goarm64 }}
+      GORISCV64: ${{ matrix.goriscv64 }}
+    container:
+      image: ghcr.io/catthehacker/ubuntu:rust-latest
+    steps:
+      - name: Checkout repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: https://data.forgejo.org/actions/setup-go@v6
+        with:
+          go-version: "stable"
+          cache: true
+
+      - name: Download xray-pack binary
+        uses: https://code.forgejo.org/forgejo/download-artifact@v7
+        with:
+          name: xray-pack-binary
+          path: target/release
+
+      - name: Build core
+        shell: bash
+        env:
+          VERSION: ${{ inputs.xray_version || 'main' }}
+          REGION: ${{ inputs.region || 'china-mainland' }}
+        run: |
+          set -euo pipefail
+
+          chmod +x target/release/xray-pack
+          ./target/release/xray-pack --version
+
+          # The workflow input defaults to `main`, which is only correct for
+          # Xray-core. v2ray-core's default branch is `master`.
+          if [ "$CORE_TYPE" = "v2ray" ] && [ "$VERSION" = "main" ]; then
+            VERSION="master"
+          fi
+
+          echo "::group::Build configuration"
+          echo "Core: $CORE_TYPE"
+          echo "Version: $VERSION"
+          echo "Platform: $GOOS-$GOARCH"
+          [[ -n "$GOAMD64" ]] && echo "GOAMD64: $GOAMD64"
+          [[ -n "$GOARM" ]] && echo "GOARM: $GOARM"
+          [[ -n "$GOARM64" ]] && echo "GOARM64: $GOARM64"
+          [[ -n "$GORISCV64" ]] && echo "GORISCV64: $GORISCV64"
+          echo "Region: $REGION"
+          echo "GOEXPERIMENT: $GOEXPERIMENT"
+          echo "::endgroup::"
+
+          [[ -n "$GOAMD64" ]] && export GOAMD64
+          [[ -n "$GOARM" ]] && export GOARM
+          [[ -n "$GOARM64" ]] && export GOARM64
+          [[ -n "$GORISCV64" ]] && export GORISCV64
+
+          ./target/release/xray-pack \
+            -s \
+            -v \
+            --goos "$GOOS" \
+            --goarch "$GOARCH" \
+            --region "$REGION" \
+            "$CORE_TYPE" \
+            "--${CORE_TYPE}-version=$VERSION"
+
+      - name: Prepare artifact
+        shell: bash
+        env:
+          VERSION: ${{ inputs.xray_version || 'main' }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          if [ "$CORE_TYPE" = "v2ray" ] && [ "$VERSION" = "main" ]; then
+            VERSION="master"
+          fi
+
+          case "$GOARCH" in
+            amd64) suffix="amd64-${GOAMD64}-${GOOS}" ;;
+            arm) suffix="arm-v${GOARM}-${GOOS}" ;;
+            arm64) suffix="arm64-${GOARM64//,/-}-${GOOS}" ;;
+            riscv64) suffix="riscv64-${GORISCV64}-${GOOS}" ;;
+            *) suffix="${GOARCH}-${GOOS}" ;;
+          esac
+
+          safe_version=$(printf '%s' "$VERSION" | tr -c 'A-Za-z0-9._-' '-' | sed 's/-\+/-/g; s/^-//; s/-$//')
+          expected="${CORE_TYPE}-${safe_version}-${suffix}.zip"
+
+          zips=(dist/*.zip)
+          if [ "${#zips[@]}" -ne 1 ] || [ ! -f "${zips[0]}" ]; then
+            echo "::error::Expected exactly one archive in dist/, found ${#zips[@]}"
+            ls -la dist/ || true
+            exit 1
+          fi
+
+          actual=$(basename "${zips[0]}")
+          if [ "$actual" != "$expected" ]; then
+            mv "${zips[0]}" "dist/$expected"
+          fi
+
+          {
+            echo "ARTIFACT_NAME=$expected"
+            echo "ARTIFACT_PATH=dist/$expected"
+          } >> "$GITHUB_ENV"
+
+          ls -lh "dist/$expected"
+
+      - name: Upload artifact
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACT_PATH }}
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Create release
+    needs: build
+    if: ${{ inputs.create_release == true || inputs.create_release == 'true' }}
+    runs-on: codeberg-small
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: https://data.forgejo.org/actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download artifacts
+        uses: https://code.forgejo.org/forgejo/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Prepare release files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p release-files
+          find artifacts -type f -name '*.zip' -exec cp {} release-files/ \;
+
+          cd release-files
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ "${#zips[@]}" -eq 0 ]; then
+            echo "::error::No core bundles were downloaded"
+            exit 1
+          fi
+
+          sha256sum "${zips[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Determine release tag
+        id: determine_tag
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            tag="${{ inputs.release_tag }}"
+          else
+            tag="${CORE_TYPE}-latest-${{ inputs.region || 'china-mainland' }}"
+          fi
+          if ! printf '%s' "$tag" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+            echo "::error::Invalid release tag: $tag (allowed: letters, digits, . _ / -)"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $tag"
+
+      - name: Remove stale rolling tag
+        # The auto-generated tag is a rolling tag. Remove it so that the
+        # release points at the commit that was just built.
+        if: ${{ inputs.release_tag == '' }}
+        env:
+          TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.determine_tag.outputs.tag }}
+        run: |
+          set -eu
+          encoded_tag=$(printf '%s' "$TAG" | sed 's|/|%2F|g')
+          curl -fsS -X DELETE \
+            -H "Authorization: token $TOKEN" \
+            "$FORGEJO_SERVER_URL/api/v1/repos/$FORGEJO_REPOSITORY/tags/$encoded_tag" \
+            > /dev/null 2>&1 || true
+
+      - name: Create rolling tag
+        # Recreate the tag at the commit that produced these artifacts. The
+        # release action then publishes the release for this tag.
+        if: ${{ inputs.release_tag == '' }}
+        env:
+          TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.determine_tag.outputs.tag }}
+        run: |
+          set -eu
+          encoded_tag=$(printf '%s' "$TAG" | sed 's|/|%2F|g')
+          status=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: token $TOKEN" \
+            "$FORGEJO_SERVER_URL/api/v1/repos/$FORGEJO_REPOSITORY/tags/$encoded_tag")
+
+          if [ "$status" = "404" ]; then
+            curl -fsS -X POST \
+              -H "Authorization: token $TOKEN" \
+              -H "Content-Type: application/json" \
+              -d "{\"tag_name\":\"$TAG\",\"target\":\"$FORGEJO_SHA\"}" \
+              "$FORGEJO_SERVER_URL/api/v1/repos/$FORGEJO_REPOSITORY/tags" \
+              > /dev/null
+          elif [ "$status" != "200" ]; then
+            echo "::error::Unexpected status $status while checking tag $TAG"
+            exit 1
+          fi
+
+      - name: Write release notes
+        shell: bash
+        env:
+          VERSION: ${{ inputs.xray_version || 'main' }}
+          REGION: ${{ inputs.region || 'china-mainland' }}
+        run: |
+          if [ "$CORE_TYPE" = "v2ray" ] && [ "$VERSION" = "main" ]; then
+            VERSION="master"
+          fi
+
+          cat > release-notes.md <<'EOF'
+          ## 🎉 __CORE__-core __VERSION__ Bundle
+
+          这是使用 xray-pack 打包的 __CORE__-core 预编译二进制文件，**不是 xray-pack 程序本身的发布**。
+          This is a pre-packaged __CORE__-core binary bundle using xray-pack, **not the xray-pack program itself**.
+
+          ### 📦 下载 / Downloads
+
+          **版本 / Version**: `__VERSION__`
+          **地区 / Region**: `__REGION__`
+          **GOEXPERIMENT**: `${{ env.GOEXPERIMENT }}`
+
+          下载后请使用 `SHA256SUMS` 文件验证文件完整性：
+          Use `SHA256SUMS` to verify the downloads:
+          ```bash
+          sha256sum -c SHA256SUMS
+          ```
+
+          | OS | Architecture | CPU Features |
+          |---|---|---|
+          | Linux | amd64-v2 | SSE4.2, POPCNT |
+          | Linux | amd64-v3 | AVX, AVX2 |
+          | Linux | amd64-v4 | AVX512 |
+          | Linux | arm64-v8.0 | ARMv8.0-A |
+          | Linux | arm64-v8.2 | ARMv8.2-A, LSE |
+          | Linux | arm64-v9.0 | ARMv9.0-A, SVE2 |
+          | Linux | arm-v5 | ARMv5 |
+          | Linux | arm-v6 | ARMv6, VFPv1 |
+          | Linux | arm-v7 | ARMv7, VFPv3 |
+          | Linux | riscv64-rva20u64 | RVA20U64 (RV64GC) |
+          | Linux | riscv64-rva22u64 | RVA22U64 |
+          | Linux | riscv64-rva23u64 | RVA23U64 |
+          | macOS (Intel) | amd64-v2 | SSE4.2, POPCNT |
+          | macOS (Intel) | amd64-v3 | AVX, AVX2 |
+          | macOS (Apple Silicon) | arm64-v8.0 | ARMv8.0-A |
+          | macOS (Apple Silicon) | arm64-v8.5 | ARMv8.5-A |
+          | Windows | amd64-v2 | SSE4.2, POPCNT |
+          | Windows | amd64-v3 | AVX, AVX2 |
+          | Windows | amd64-v4 | AVX512 |
+
+          ### 📝 包含内容 / Contents
+
+          本发布包使用 [xray-pack](https://codeberg.org/${{ forgejo.repository }}) 工具打包。
+          This release is bundled using the [xray-pack](https://codeberg.org/${{ forgejo.repository }}) tool.
+
+          - __CORE__-core 二进制文件 / binary
+          - geoip.dat 和 geosite.dat (地区: __REGION__)
+          - README.md 和 LICENSE
+          - (Windows 和 Xray) wintun.dll 和 LICENSE-wintun.txt
+
+          ### ⚙️ 构建参数 / Build Parameters
+
+          - Core 类型: `__CORE__`
+          - 版本: `__VERSION__`
+          - 地区: `__REGION__`
+          - GOEXPERIMENT: `${{ env.GOEXPERIMENT }}`
+          - 触发时间: `${{ forgejo.event.head_commit.timestamp }}`
+          EOF
+
+          sed -i -e "s|__CORE__|$CORE_TYPE|g" -e "s|__VERSION__|$VERSION|g" -e "s|__REGION__|$REGION|g" release-notes.md
+
+      - name: Publish release
+        uses: https://code.forgejo.org/actions/forgejo-release@v2
+        with:
+          direction: upload
+          url: ${{ forgejo.server_url }}
+          repo: ${{ forgejo.repository }}
+          tag: ${{ steps.determine_tag.outputs.tag }}
+          title: ${{ env.CORE_TYPE }}-core Bundle - ${{ steps.determine_tag.outputs.tag }}
+          release-dir: release-files
+          release-notes-file: release-notes.md
+          prerelease: "true"
+          override: "true"
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+  summary:
+    name: Build summary
+    needs: [build, release]
+    if: ${{ always() }}
+    runs-on: codeberg-tiny
+    timeout-minutes: 2
+    steps:
+      - name: Write job summary
+        shell: bash
+        run: |
+          {
+            echo "## ${{ env.CORE_TYPE }}-core build"
+            echo
+            echo "- Build: \`${{ needs.build.result }}\`"
+            echo "- Release: \`${{ needs.release.result }}\`"
+            echo "- Version: \`${{ inputs.xray_version || 'main' }}\`"
+            echo "- Region: \`${{ inputs.region || 'china-mainland' }}\`"
+            echo
+            echo "[View run](https://codeberg.org/${{ forgejo.repository }}/actions/runs/${{ forgejo.run_id }})"
+          } >> "$GITHUB_STEP_SUMMARY"
