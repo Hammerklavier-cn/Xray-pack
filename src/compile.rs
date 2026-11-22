@@ -2,123 +2,98 @@ use std::process::Command;
 
 use crate::{
     ARGS, COLLECTED_FILES, REPOSITORY_DIR, TEMP_DIR,
-    cli::{self, CompileTarget},
+    cli::CompileTarget,
     errors::{PackError, PackResult},
 };
 
 pub fn build_xray(commid: &str) -> PackResult<()> {
-    log::debug!("Building Xray-core");
     let args = ARGS.get().unwrap();
+    let repository_dir = REPOSITORY_DIR
+        .get()
+        .ok_or_else(|| PackError::BuildFailed("repository directory is not set".to_string()))?;
 
-    let output_name: String = {
-        let s = match args.target {
-            CompileTarget::V2ray {
-                compile_options: _,
-                v2ray_version: _,
-            } => "v2ray",
-            CompileTarget::Xray {
-                compile_options: _,
-                xray_version: _,
-            } => "xray",
-        };
-        let goos = &args.go_target.goos;
-        if goos == "windows" {
-            format!("{s}.exe")
-        } else {
-            s.to_string()
+    let output_name = args.target.binary_name(&args.go_target.goos);
+    let output_path = TEMP_DIR.join(&output_name);
+
+    log::debug!("Building {} in {}", args.target, repository_dir.display());
+
+    let gcflags = args.target.gcflags();
+    let ldflags = match (args.target.ldflags(), &args.target) {
+        (Some(ldflags), _) => ldflags.to_string(),
+        (None, CompileTarget::V2ray { .. }) => "-s -w -buildid=".to_string(),
+        (None, CompileTarget::Xray { .. }) => {
+            format!("-X github.com/xtls/xray-core/core.build={commid} -s -w -buildid=")
         }
     };
-    let output_path = TEMP_DIR.join(output_name);
-
-    // change the working directory to the repository directory
-    std::env::set_current_dir(REPOSITORY_DIR.get().unwrap())
-        .expect("Failed to change working directory");
 
     let mut cmd = Command::new("go");
-    let gcflags: String = match &args.target {
-        CompileTarget::V2ray {
-            compile_options,
-            v2ray_version: _,
-        } => compile_options.gcflags.clone(),
-        CompileTarget::Xray {
-            compile_options,
-            xray_version: _,
-        } => compile_options.gcflags.clone(),
-    };
-    let ldflags: String = match &args.target {
-        CompileTarget::V2ray {
-            compile_options,
-            v2ray_version: _,
-        } => compile_options
-            .ldflags
-            .clone()
-            .unwrap_or("-s -w -buildid=".to_string()),
-        CompileTarget::Xray {
-            compile_options,
-            xray_version: _,
-        } => compile_options.ldflags.clone().unwrap_or_else(|| {
-            format!("-X github.com/xtls/xray-core/core.build={commid} -s -w -buildid=")
-        }),
-    };
-
-    let build_args = {
-        let mut vec = vec![
-            "build",
-            "-o",
-            output_path.to_str().unwrap(),
-            "-trimpath",
-            "-gcflags",
-            &gcflags,
-            "-ldflags",
-            &ldflags,
-        ];
-        if args.verbose {
-            vec.push("-v")
-        }
-        match args.target {
-            CompileTarget::V2ray {
-                compile_options: _,
-                v2ray_version: _,
-            } => {}
-            CompileTarget::Xray {
-                compile_options: _,
-                xray_version: _,
-            } => vec.push("-buildvcs=false"),
-        }
-        vec.push("./main");
-        vec
-    };
-
-    cmd.env("GOOS", &args.go_target.goos)
+    cmd.current_dir(repository_dir)
+        .env("GOOS", &args.go_target.goos)
         .env("GOARCH", &args.go_target.goarch)
         .env(
             "CGO_ENABLED",
             std::env::var("CGO_ENABLED").unwrap_or_else(|_| "0".to_string()),
         )
-        .args(&build_args);
+        .args([
+            "build",
+            "-o",
+            output_path
+                .to_str()
+                .ok_or_else(|| PackError::CreateFailed(output_path.clone()))?,
+            "-trimpath",
+            "-buildvcs=false",
+            "-gcflags",
+            gcflags,
+            "-ldflags",
+            &ldflags,
+        ]);
 
-    cmd.spawn()
-        .map_err(|e| PackError::BuildFailed(e.to_string()))?
-        .wait()
-        .map_err(|e| PackError::BuildFailed(e.to_string()))?;
+    if args.verbose {
+        cmd.arg("-v");
+    }
+    cmd.arg("./main");
 
-    // print stderr
+    // Run the compiler exactly once and capture its output so failures are
+    // reported with the real compiler diagnostics.
     let output = cmd
         .output()
-        .map_err(|e| PackError::BuildFailed(e.to_string()))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        log::error!("Build failed: {}", stderr);
-        return Err(PackError::BuildFailed(stderr.to_string()));
+        .map_err(|e| PackError::BuildFailed(format!("failed to start `go`: {e}")))?;
+
+    if args.verbose {
+        if !output.stdout.is_empty() {
+            log::debug!(
+                "go build stdout:\n{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        }
+        if !output.stderr.is_empty() {
+            log::debug!(
+                "go build stderr:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 
-    log::info!("Xray built at {}", output_path.display());
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(PackError::BuildFailed(if stderr.is_empty() {
+            format!("`go build` exited with {}", output.status)
+        } else {
+            stderr
+        }));
+    }
+
+    if !output_path.is_file() {
+        return Err(PackError::BuildFailed(format!(
+            "`go build` succeeded but {} was not produced",
+            output_path.display()
+        )));
+    }
+
+    log::info!("{} built at {}", args.target, output_path.display());
 
     // Add the compiled binary to the collected files
     COLLECTED_FILES.lock().unwrap().push(output_path);
-
-    // change the working directory back to the original directory
-    std::env::set_current_dir(&*cli::ROOT).expect("Failed to change working directory");
 
     Ok(())
 }
