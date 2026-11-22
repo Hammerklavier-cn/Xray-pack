@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::{fmt::Display, path::Path, str::FromStr};
 
 use crate::{
     COLLECTED_FILES, TEMP_DIR,
@@ -6,12 +6,14 @@ use crate::{
     errors::{PackError, PackResult},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WinPlatform {
     X86,
     Amd64,
     Arm,
     Arm64,
 }
+
 impl Display for WinPlatform {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -22,19 +24,37 @@ impl Display for WinPlatform {
         }
     }
 }
-impl From<&str> for WinPlatform {
-    fn from(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
-            "x86" => WinPlatform::X86,
-            "amd64" => WinPlatform::Amd64,
-            "arm" => WinPlatform::Arm,
-            "arm64" => WinPlatform::Arm64,
-            _ => panic!("Invalid platform: {}", s),
+
+impl FromStr for WinPlatform {
+    type Err = PackError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "386" | "i386" | "x86" => Ok(WinPlatform::X86),
+            "amd64" | "x86_64" => Ok(WinPlatform::Amd64),
+            "arm" => Ok(WinPlatform::Arm),
+            "arm64" | "aarch64" => Ok(WinPlatform::Arm64),
+            other => Err(PackError::UnsupportedPlatform(other.to_string())),
         }
     }
 }
 
 const WINTUN_URL: &str = "https://www.wintun.net/builds/wintun-0.14.1.zip";
+
+fn extract_zip_entry(zip_path: &Path, entry: &str, dest: &Path) -> PackResult<()> {
+    let reader =
+        std::fs::File::open(zip_path).map_err(|_| PackError::ReadFailed(zip_path.to_path_buf()))?;
+    let mut zip = zip::ZipArchive::new(reader)?;
+    let mut zip_file = zip.by_path(entry)?;
+
+    let mut writer =
+        std::fs::File::create(dest).map_err(|_| PackError::CreateFailed(dest.to_path_buf()))?;
+
+    std::io::copy(&mut zip_file, &mut writer)
+        .map_err(|_| PackError::CopyFailed(zip_path.to_path_buf(), dest.to_path_buf()))?;
+
+    Ok(())
+}
 
 /// Download wintun and extract .dll according to platform. Also extract the LICENSE file.
 pub fn download_and_extract_wintun(platform: WinPlatform) -> PackResult<()> {
@@ -47,32 +67,16 @@ pub fn download_and_extract_wintun(platform: WinPlatform) -> PackResult<()> {
     // 1. Extract dll
     let dll_path = TEMP_DIR.join("wintun.dll");
     log::debug!("Extracting wintun.dll from {}...", zip_path.display());
-
-    let reader =
-        std::fs::File::open(&zip_path).map_err(|_| PackError::ReadFailed(zip_path.clone()))?;
-    let mut zip = zip::ZipArchive::new(reader)?;
-    let mut zip_file = zip.by_path(format!("wintun/bin/{}/wintun.dll", platform))?;
-
-    let mut writer =
-        std::fs::File::create(&dll_path).map_err(|_| PackError::CreateFailed(dll_path.clone()))?;
-
-    std::io::copy(&mut zip_file, &mut writer)
-        .map_err(|_| PackError::CopyFailed(zip_path.clone(), dll_path.clone()))?;
+    extract_zip_entry(
+        &zip_path,
+        &format!("wintun/bin/{platform}/wintun.dll"),
+        &dll_path,
+    )?;
 
     // 2. Extract license
     let license_path = TEMP_DIR.join("LICENSE-wintun.txt");
     log::debug!("Extracting wintun LICENSE...");
-
-    let reader =
-        std::fs::File::open(&zip_path).map_err(|_| PackError::ReadFailed(zip_path.clone()))?;
-    let mut zip = zip::ZipArchive::new(reader)?;
-    let mut zip_file = zip.by_path("wintun/LICENSE.txt")?;
-
-    let mut writer = std::fs::File::create(&license_path)
-        .map_err(|_| PackError::CreateFailed(license_path.clone()))?;
-
-    std::io::copy(&mut zip_file, &mut writer)
-        .map_err(|_| PackError::CopyFailed(zip_path.clone(), license_path.clone()))?;
+    extract_zip_entry(&zip_path, "wintun/LICENSE.txt", &license_path)?;
 
     log::info!("Extracted wintun dll and LICENSE");
 
@@ -81,4 +85,29 @@ pub fn download_and_extract_wintun(platform: WinPlatform) -> PackResult<()> {
     COLLECTED_FILES.lock().unwrap().push(license_path);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_go_arch_names_to_wintun_directories() {
+        assert_eq!("386".parse::<WinPlatform>().unwrap(), WinPlatform::X86);
+        assert_eq!("x86_64".parse::<WinPlatform>().unwrap(), WinPlatform::Amd64);
+        assert_eq!("AMD64".parse::<WinPlatform>().unwrap(), WinPlatform::Amd64);
+        assert_eq!("arm".parse::<WinPlatform>().unwrap(), WinPlatform::Arm);
+        assert_eq!(
+            "aarch64".parse::<WinPlatform>().unwrap(),
+            WinPlatform::Arm64
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_architectures_instead_of_panicking() {
+        assert!(matches!(
+            "mips64".parse::<WinPlatform>(),
+            Err(PackError::UnsupportedPlatform(_))
+        ));
+    }
 }
