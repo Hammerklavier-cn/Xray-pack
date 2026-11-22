@@ -1,105 +1,24 @@
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::io::{BufReader, copy};
+use std::path::{Path, PathBuf};
 
 use crate::{
-    ARGS, COLLECTED_FILES, REPOSITORY_DIR, TEMP_DIR, cli::CompileTarget, errors::PackResult,
+    ARGS, COLLECTED_FILES, REPOSITORY_DIR, TEMP_DIR,
+    errors::{PackError, PackResult},
 };
-
-/// Copy all necessary files to a directory. The path of this directory is returned.
-#[deprecated(note = "Use compress_zip instead.")]
-#[allow(dead_code)]
-fn copy_to_dir() -> PackResult<PathBuf> {
-    let args = ARGS.get().unwrap();
-    let repo_dir = REPOSITORY_DIR.get().unwrap();
-
-    let dir_name = match &args.target {
-        CompileTarget::V2ray {
-            compile_options: _,
-            v2ray_version,
-        } => {
-            format! {
-                "v2ray-{}-{}-{}",
-                v2ray_version, args.go_target.goarch, args.go_target.goos,
-            }
-        }
-        CompileTarget::Xray {
-            compile_options: _,
-            xray_version,
-        } => {
-            format!(
-                "xray-{}-{}-{}",
-                xray_version, args.go_target.goarch, args.go_target.goos
-            )
-        }
-    };
-    let dir = TEMP_DIR.join(dir_name);
-    std::fs::create_dir(&dir)?;
-    log::debug!(
-        "Created directory: {}. All files will be copied to it.",
-        dir.display()
-    );
-
-    let mut files = Vec::new();
-    files.push(repo_dir.join({
-        let mut s: String;
-        match args.target {
-            CompileTarget::V2ray {
-                compile_options: _,
-                v2ray_version: _,
-            } => s = String::from("v2ray"),
-            CompileTarget::Xray {
-                compile_options: _,
-                xray_version: _,
-            } => s = String::from("xray"),
-        };
-        if args.go_target.goos == "windows" {
-            s.push_str(".exe");
-        }
-        s
-    }));
-    files.push(repo_dir.join("README.md"));
-    files.push(repo_dir.join("LICENSE"));
-    files.push(TEMP_DIR.join("geoip.dat"));
-    files.push(TEMP_DIR.join("geosite.dat"));
-    if args.go_target.goos == "windows" {
-        files.push(TEMP_DIR.join("wintun.dll"));
-        files.push(TEMP_DIR.join("LICENSE-wintun.txt"));
-    }
-
-    log::debug!("Files that will be packaged: {files:#?}");
-    for ref file in files {
-        let dest = dir.join(file.file_name().unwrap());
-        log::debug!("Copying {} to {}", file.display(), dest.display());
-        std::fs::copy(file, &dest)?;
-    }
-    Ok(dir)
-}
 
 fn compress_zip() -> PackResult<PathBuf> {
     let args = ARGS.get().unwrap();
     let repo_dir = REPOSITORY_DIR.get().unwrap();
-    let name = match &args.target {
-        CompileTarget::V2ray {
-            compile_options: _,
-            v2ray_version,
-        } => {
-            format! {
-                "v2ray-{}-{}-{}.zip",
-                v2ray_version, args.go_target.goarch, args.go_target.goos,
-            }
-        }
-        CompileTarget::Xray {
-            compile_options: _,
-            xray_version,
-        } => {
-            format!(
-                "xray-{}-{}-{}.zip",
-                xray_version, args.go_target.goarch, args.go_target.goos
-            )
-        }
-    };
+    let name = format!(
+        "{}.zip",
+        args.target
+            .artifact_stem(&args.go_target.goos, &args.go_target.goarch)
+    );
 
-    let zip_path = TEMP_DIR.join(name);
-    let file_writer = std::fs::File::create(&zip_path).unwrap();
+    let zip_path = TEMP_DIR.join(&name);
+    let file_writer =
+        std::fs::File::create(&zip_path).map_err(|_| PackError::CreateFailed(zip_path.clone()))?;
     let mut zip_writer = zip::ZipWriter::new(file_writer);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
@@ -108,43 +27,63 @@ fn compress_zip() -> PackResult<PathBuf> {
         zip_path.display()
     );
 
-    // Get collected files and add README.md and LICENSE from repo
+    // Get collected files and add README.md and LICENSE from the repository.
     let mut files = COLLECTED_FILES.lock().unwrap().clone();
     files.push(repo_dir.join("README.md"));
     files.push(repo_dir.join("LICENSE"));
 
-    for ref file in files {
-        log::debug!("Compressing {}", file.display());
-        let mut file_reader = std::fs::File::open(file)
-            .unwrap_or_else(|_| panic!("Failed to open {}", file.display()));
+    let mut seen = HashSet::new();
+    for file in &files {
+        if !file.is_file() {
+            return Err(PackError::ReadFailed(file.clone()));
+        }
 
-        let dest = file.file_name().unwrap().to_str().unwrap();
-        zip_writer.start_file(dest, options)?;
-        std::io::copy(&mut file_reader, &mut zip_writer)?;
+        let Some(file_name) = file.file_name().and_then(|name| name.to_str()) else {
+            return Err(PackError::ReadFailed(file.clone()));
+        };
+
+        if !seen.insert(file_name.to_string()) {
+            log::warn!(
+                "Skipping duplicate archive entry `{file_name}` from {}",
+                file.display()
+            );
+            continue;
+        }
+
+        log::debug!("Compressing {}", file.display());
+        let file_reader =
+            std::fs::File::open(file).map_err(|_| PackError::ReadFailed(file.clone()))?;
+        let mut reader = BufReader::new(file_reader);
+
+        zip_writer.start_file(file_name, options)?;
+        copy(&mut reader, &mut zip_writer)?;
     }
 
+    zip_writer.finish()?;
     log::info!("All files packaged.");
+
     Ok(zip_path)
+}
+
+fn copy_to_output(zip_path: &Path) -> PackResult<()> {
+    let args = ARGS.get().unwrap();
+    let output_dir = &args.path_options.output_path;
+
+    std::fs::create_dir_all(output_dir).map_err(|_| PackError::CreateFailed(output_dir.clone()))?;
+
+    let file_name = zip_path
+        .file_name()
+        .ok_or_else(|| PackError::ReadFailed(zip_path.to_path_buf()))?;
+    let release_path = output_dir.join(file_name);
+
+    std::fs::copy(zip_path, &release_path)
+        .map_err(|_| PackError::CopyFailed(zip_path.to_path_buf(), release_path.clone()))?;
+
+    log::info!("Copied the package to {}", release_path.display());
+    Ok(())
 }
 
 pub fn package_all() -> PackResult<()> {
     let zip_path = compress_zip()?;
-
-    // copy to target directory
-    let args = ARGS.get().unwrap();
-    std::fs::create_dir_all(&args.path_options.output_path).unwrap();
-    let release_path = args
-        .path_options
-        .output_path
-        .join(zip_path.file_name().unwrap());
-    std::fs::copy(&zip_path, &release_path).unwrap_or_else(|_| {
-        panic!(
-            "Failed to copy {} to {}",
-            zip_path.display(),
-            release_path.display()
-        )
-    });
-
-    log::info!("Copied the package to {}", release_path.display());
-    Ok(())
+    copy_to_output(&zip_path)
 }
