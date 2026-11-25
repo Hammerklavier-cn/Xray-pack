@@ -36,7 +36,7 @@ jobs:
 
   lint-test:
     name: Clippy & tests
-    runs-on: codeberg-medium
+    runs-on: codeberg-small
     timeout-minutes: 10
     container:
       image: ghcr.io/catthehacker/ubuntu:rust-latest
