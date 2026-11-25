@@ -1,10 +1,20 @@
-use std::process::Command;
+use std::{path::Path, process::Command};
 
 use crate::{
     ARGS, COLLECTED_FILES, REPOSITORY_DIR, TEMP_DIR,
     cli::CompileTarget,
     errors::{PackError, PackResult},
 };
+
+/// Directory where `go build` writes the compiled binary.
+///
+/// The binary is staged in a sub-directory because `--from-source` clones the
+/// repository into `TEMP_DIR/<core>`, which is also the file name of the
+/// binary on non-Windows targets. If `-o` pointed at that existing directory,
+/// `go build` would try to write `<core>/main` and fail.
+fn build_dir(temp_dir: &Path) -> std::path::PathBuf {
+    temp_dir.join("build")
+}
 
 pub fn build_xray(commid: &str) -> PackResult<()> {
     let args = ARGS.get().unwrap();
@@ -13,7 +23,10 @@ pub fn build_xray(commid: &str) -> PackResult<()> {
         .ok_or_else(|| PackError::BuildFailed("repository directory is not set".to_string()))?;
 
     let output_name = args.target.binary_name(&args.go_target.goos);
-    let output_path = TEMP_DIR.join(&output_name);
+    let output_dir = build_dir(&TEMP_DIR);
+    std::fs::create_dir_all(&output_dir)
+        .map_err(|_| PackError::CreateFailed(output_dir.clone()))?;
+    let output_path = output_dir.join(&output_name);
 
     log::debug!("Building {} in {}", args.target, repository_dir.display());
 
@@ -96,4 +109,20 @@ pub fn build_xray(commid: &str) -> PackResult<()> {
     COLLECTED_FILES.lock().unwrap().push(output_path);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_output_is_kept_out_of_the_source_checkout() {
+        let temp_dir = Path::new("/tmp/xray-pack-1");
+        let output = build_dir(temp_dir).join("xray");
+
+        // `-s` clones the core into `TEMP_DIR/xray`, so the binary must not be
+        // written to that path (see the regression in the CI build).
+        assert_ne!(output, temp_dir.join("xray"));
+        assert_eq!(output, temp_dir.join("build").join("xray"));
+    }
 }
