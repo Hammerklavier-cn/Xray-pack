@@ -120,70 +120,73 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Optional cross builds. Codeberg's hosted runners are Linux/amd64 only, so
-  # macOS/Windows/ARM binaries need a self-hosted runner with Docker (for
-  # `cross`). Set the repository variable CROSS_RUNNER (for example to
-  # `self-hosted`) to enable this job.
-  build-cross:
-    name: Cross-build ${{ matrix.target }}
-    if: ${{ vars.CROSS_RUNNER != '' }}
-    runs-on: ${{ vars.CROSS_RUNNER || 'self-hosted' }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - target: aarch64-unknown-linux-gnu
-            suffix: linux-arm64-gnu
-          - target: aarch64-unknown-linux-musl
-            suffix: linux-arm64-musl
-          - target: armv7-unknown-linux-gnueabihf
-            suffix: linux-arm-gnu
-          - target: armv7-unknown-linux-musleabihf
-            suffix: linux-arm-musl
-          - target: riscv64gc-unknown-linux-gnu
-            suffix: linux-riscv64-gnu
-
-    env:
-      CARGO_PROFILE_RELEASE_LTO: "false"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-
-    steps:
-      - name: Checkout repository
-        uses: https://data.forgejo.org/actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Install cross
-        uses: https://github.com/taiki-e/install-action@cross
-
-      - name: Build binary
-        run: cross build --locked --release --target "${{ matrix.target }}"
-
-      - name: Package artifact
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          artifact="xray-pack-${{ matrix.suffix }}"
-          binary="target/${{ matrix.target }}/release/xray-pack"
-
-          install -m 0755 "$binary" "$artifact"
-          tar -czf "$artifact.tar.gz" "$artifact"
-          rm -f "$artifact"
-
-      - name: Upload artifact
-        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
-        with:
-          name: ${{ matrix.suffix }}
-          path: xray-pack-${{ matrix.suffix }}.tar.gz
-          if-no-files-found: error
-          retention-days: 14
+# Disable low value builds or otherwise Codeberg will sanction the project
+# with the excuse of comsuming too much resource.
+#
+#   # Optional cross builds. Codeberg's hosted runners are Linux/amd64 only, so
+#   # macOS/Windows/ARM binaries need a self-hosted runner with Docker (for
+#   # `cross`). Set the repository variable CROSS_RUNNER (for example to
+#   # `self-hosted`) to enable this job.
+#   build-cross:
+#     name: Cross-build ${{ matrix.target }}
+#     if: ${{ vars.CROSS_RUNNER != '' }}
+#     runs-on: ${{ vars.CROSS_RUNNER || 'self-hosted' }}
+#     timeout-minutes: 30
+#     strategy:
+#       fail-fast: false
+#       max-parallel: 2
+#       matrix:
+#         include:
+#           - target: aarch64-unknown-linux-gnu
+#             suffix: linux-arm64-gnu
+#           - target: aarch64-unknown-linux-musl
+#             suffix: linux-arm64-musl
+#           - target: armv7-unknown-linux-gnueabihf
+#             suffix: linux-arm-gnu
+#           - target: armv7-unknown-linux-musleabihf
+#             suffix: linux-arm-musl
+#           - target: riscv64gc-unknown-linux-gnu
+#             suffix: linux-riscv64-gnu
+#
+#     env:
+#       CARGO_PROFILE_RELEASE_LTO: "false"
+#       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+#
+#     steps:
+#       - name: Checkout repository
+#         uses: https://data.forgejo.org/actions/checkout@v7
+#         with:
+#           persist-credentials: false
+#
+#       - name: Install cross
+#         uses: https://github.com/taiki-e/install-action@cross
+#
+#       - name: Build binary
+#         run: cross build --locked --release --target "${{ matrix.target }}"
+#
+#       - name: Package artifact
+#         shell: bash
+#         run: |
+#           set -euo pipefail
+#
+#           artifact="xray-pack-${{ matrix.suffix }}"
+#           binary="target/${{ matrix.target }}/release/xray-pack"
+#
+#           install -m 0755 "$binary" "$artifact"
+#           tar -czf "$artifact.tar.gz" "$artifact"
+#           rm -f "$artifact"
+#
+#       - name: Upload artifact
+#         uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+#         with:
+#           name: ${{ matrix.suffix }}
+#           path: xray-pack-${{ matrix.suffix }}.tar.gz
+#           if-no-files-found: error
+#           retention-days: 14
 
   release:
     name: Create release
-    needs: [build, build-cross]
+    needs: [build]
     if: ${{ always() && needs.build.result == 'success' && (needs.build-cross.result == 'success' || needs.build-cross.result == 'skipped') }}
     runs-on: codeberg-small
     timeout-minutes: 5
