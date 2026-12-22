@@ -54,7 +54,7 @@ If applicable, please add screenshots to demonstrate the changes:
 - [ ] 代码已通过 `cargo fmt --all -- --check` / Code is formatted
 - [ ] 我已添加必要的测试 / I have added tests that prove my fix is effective or that my feature works
 - [ ] 所有测试通过 / All tests pass
-- [ ] Codeberg CI 通过 / Codeberg CI passes
+- [ ] GitHub Actions CI 通过 / GitHub Actions CI passes
 - [ ] 依赖已更新（如需要）/ Dependencies updated if needed
 - [ ] 文档已更新（如需要）/ Documentation updated if needed
 - [ ] 工作流变更时已更新 `CI.md` / `CI.md` updated for workflow changes

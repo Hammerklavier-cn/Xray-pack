@@ -86,7 +86,7 @@ fn clone_repository(url: &str, dest: &Path) -> PackResult<Repository> {
         Some(proxy) => {
             log::debug!("Cloning {url} to {} with proxy {proxy}", dest.display());
             let mut proxy_opts = ProxyOptions::new();
-            proxy_opts.url(&proxy);
+            proxy_opts.url(&proxy)?;
             let mut fetch_opts = FetchOptions::new();
             fetch_opts.proxy_options(proxy_opts);
 

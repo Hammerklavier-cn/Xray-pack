@@ -26,7 +26,7 @@ on:
           - russia
           - iran
       create_release:
-        description: "Create a Codeberg release with the artifacts"
+        description: "Create a GitHub release with the artifacts"
         required: false
         default: false
         type: boolean
@@ -40,6 +40,9 @@ concurrency:
   group: build-core-${{ inputs.core_type || 'xray' }}-${{ inputs.region || 'china-mainland' }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
   CGO_ENABLED: "0"
@@ -49,24 +52,26 @@ env:
 jobs:
   prepare:
     name: Build xray-pack
-    runs-on: codeberg-small-lazy
-    timeout-minutes: 10
-    container:
-      image: ghcr.io/catthehacker/ubuntu:rust-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
-      CARGO_PROFILE_RELEASE_LTO: "false"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-      # Only the internal xray-pack binary is built here. It runs in the same
-      # Ubuntu image family in the build jobs, so the system OpenSSL is fine.
+      # Only the internal xray-pack binary is built here. It runs on the same
+      # Ubuntu runner family as the build jobs, so the system OpenSSL is fine.
       OPENSSL_NO_VENDOR: "1"
     steps:
       - name: Checkout repository
-        uses: https://data.forgejo.org/actions/checkout@v7
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+          cache: true
+
       - name: Restore Cargo cache
-        uses: https://data.forgejo.org/actions/cache@v4
+        uses: actions/cache@v6
         continue-on-error: true
         with:
           path: |
@@ -79,9 +84,10 @@ jobs:
 
       - name: Build xray-pack
         run: |
+          set -euo pipefail
           if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists openssl; then
-            apt-get update -qq
-            apt-get install -y -qq --no-install-recommends libssl-dev pkg-config
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends libssl-dev pkg-config
           fi
           cargo build --locked --release
           ls -lh target/release/xray-pack
@@ -89,18 +95,19 @@ jobs:
           ./target/release/xray-pack --version
 
       - name: Upload xray-pack binary
-        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: xray-pack-binary
           path: target/release/xray-pack
           retention-days: 1
           if-no-files-found: error
+          compression-level: 9
 
   build:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goamd64 && '-' }}${{ matrix.goamd64 }}${{ matrix.goarm && '-v' }}${{ matrix.goarm }}${{ matrix.goarm64 && '-' }}${{ matrix.goarm64 }}${{ matrix.goriscv64 && '-' }}${{ matrix.goriscv64 }}
-    runs-on: codeberg-medium
+    runs-on: ubuntu-latest
     needs: prepare
-    timeout-minutes: 10
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -184,22 +191,21 @@ jobs:
       GOARM: ${{ matrix.goarm }}
       GOARM64: ${{ matrix.goarm64 }}
       GORISCV64: ${{ matrix.goriscv64 }}
-    container:
-      image: ghcr.io/catthehacker/ubuntu:rust-latest
+
     steps:
       - name: Checkout repository
-        uses: https://data.forgejo.org/actions/checkout@v7
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Install Go
-        uses: https://data.forgejo.org/actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: "stable"
           cache: true
 
       - name: Download xray-pack binary
-        uses: https://code.forgejo.org/forgejo/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: xray-pack-binary
           path: target/release
@@ -290,7 +296,7 @@ jobs:
           ls -lh "dist/$expected"
 
       - name: Upload artifact
-        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT_NAME }}
           path: ${{ env.ARTIFACT_PATH }}
@@ -302,17 +308,18 @@ jobs:
     name: Create release
     needs: build
     if: ${{ inputs.create_release == true || inputs.create_release == 'true' }}
-    runs-on: codeberg-small
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
-        uses: https://data.forgejo.org/actions/checkout@v7
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          persist-credentials: false
 
       - name: Download artifacts
-        uses: https://code.forgejo.org/forgejo/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
 
@@ -356,40 +363,32 @@ jobs:
         # release points at the commit that was just built.
         if: ${{ inputs.release_tag == '' }}
         env:
-          TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.determine_tag.outputs.tag }}
         run: |
           set -eu
-          encoded_tag=$(printf '%s' "$TAG" | sed 's|/|%2F|g')
-          curl -fsS -X DELETE \
-            -H "Authorization: token $TOKEN" \
-            "$FORGEJO_SERVER_URL/api/v1/repos/$FORGEJO_REPOSITORY/tags/$encoded_tag" \
-            > /dev/null 2>&1 || true
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+          git tag -d "$TAG" >/dev/null 2>&1 || true
+          git push origin ":refs/tags/$TAG" >/dev/null 2>&1 || true
 
       - name: Create rolling tag
-        # Recreate the tag at the commit that produced these artifacts. The
-        # release action then publishes the release for this tag.
+        # Recreate the tag at the commit that produced these artifacts.
         if: ${{ inputs.release_tag == '' }}
         env:
-          TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.determine_tag.outputs.tag }}
         run: |
           set -eu
-          encoded_tag=$(printf '%s' "$TAG" | sed 's|/|%2F|g')
-          status=$(curl -s -o /dev/null -w '%{http_code}' \
-            -H "Authorization: token $TOKEN" \
-            "$FORGEJO_SERVER_URL/api/v1/repos/$FORGEJO_REPOSITORY/tags/$encoded_tag")
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
 
-          if [ "$status" = "404" ]; then
-            curl -fsS -X POST \
-              -H "Authorization: token $TOKEN" \
-              -H "Content-Type: application/json" \
-              -d "{\"tag_name\":\"$TAG\",\"target\":\"$FORGEJO_SHA\"}" \
-              "$FORGEJO_SERVER_URL/api/v1/repos/$FORGEJO_REPOSITORY/tags" \
-              > /dev/null
-          elif [ "$status" != "200" ]; then
-            echo "::error::Unexpected status $status while checking tag $TAG"
-            exit 1
+      - name: Set build timestamp
+        id: set_timestamp
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.head_commit.timestamp }}" ]; then
+            echo "timestamp=${{ github.event.head_commit.timestamp }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Write release notes
@@ -444,8 +443,8 @@ jobs:
 
           ### 📝 包含内容 / Contents
 
-          本发布包使用 [xray-pack](https://codeberg.org/${{ forgejo.repository }}) 工具打包。
-          This release is bundled using the [xray-pack](https://codeberg.org/${{ forgejo.repository }}) tool.
+          本发布包使用 [xray-pack](https://github.com/${{ github.repository }}) 工具打包。
+          This release is bundled using the [xray-pack](https://github.com/${{ github.repository }}) tool.
 
           - __CORE__-core 二进制文件 / binary
           - geoip.dat 和 geosite.dat (地区: __REGION__)
@@ -458,31 +457,33 @@ jobs:
           - 版本: `__VERSION__`
           - 地区: `__REGION__`
           - GOEXPERIMENT: `${{ env.GOEXPERIMENT }}`
-          - 触发时间: `${{ forgejo.event.head_commit.timestamp }}`
+          - 触发时间: `${{ steps.set_timestamp.outputs.timestamp }}`
           EOF
 
           sed -i -e "s|__CORE__|$CORE_TYPE|g" -e "s|__VERSION__|$VERSION|g" -e "s|__REGION__|$REGION|g" release-notes.md
 
       - name: Publish release
-        uses: https://code.forgejo.org/actions/forgejo-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          direction: upload
-          url: ${{ forgejo.server_url }}
-          repo: ${{ forgejo.repository }}
-          tag: ${{ steps.determine_tag.outputs.tag }}
-          title: ${{ env.CORE_TYPE }}-core Bundle - ${{ steps.determine_tag.outputs.tag }}
-          release-dir: release-files
-          release-notes-file: release-notes.md
-          prerelease: "true"
-          override: "true"
-          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.determine_tag.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.CORE_TYPE }}-core Bundle - ${{ steps.determine_tag.outputs.tag }}
+          files: |
+            release-files/*.zip
+            release-files/SHA256SUMS
+          fail_on_unmatched_files: true
+          draft: false
+          make_latest: false
+          prerelease: true
+          body_path: release-notes.md
+          token: ${{ secrets.GITHUB_TOKEN }}
 
   summary:
     name: Build summary
     needs: [build, release]
     if: ${{ always() }}
-    runs-on: codeberg-tiny
-    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Write job summary
         shell: bash
@@ -495,5 +496,5 @@ jobs:
             echo "- Version: \`${{ inputs.xray_version || 'main' }}\`"
             echo "- Region: \`${{ inputs.region || 'china-mainland' }}\`"
             echo
-            echo "[View run](https://codeberg.org/${{ forgejo.repository }}/actions/runs/${{ forgejo.run_id }})"
+            echo "[View run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
           } >> "$GITHUB_STEP_SUMMARY"

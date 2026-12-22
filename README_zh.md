@@ -2,8 +2,8 @@
 
 [English](README.md)
 
-[![CI](https://codeberg.org/Hammerklavier/Xray-pack/actions/workflows/ci.yml/badge.svg)](https://codeberg.org/Hammerklavier/Xray-pack/actions/workflows/ci.yml)
-[![Release](https://codeberg.org/Hammerklavier/Xray-pack/badges/release.svg)](https://codeberg.org/Hammerklavier/Xray-pack/releases)
+[![CI](https://github.com/Hammerklavier-cn/Xray-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/Hammerklavier-cn/Xray-pack/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Hammerklavier-cn/Xray-pack)](https://github.com/Hammerklavier-cn/Xray-pack/releases)
 
 一个基于 Rust 的工具，用于灵活、高性能地编译和打包 [Xray-core](https://github.com/XTLS/Xray-core) 和 [V2Ray-core](https://github.com/v2fly/v2ray-core)。
 
@@ -141,12 +141,12 @@ v2ray-{version}-{arch}-{system}.zip
 
 ## CI / 发布
 
-CI 运行在 [Codeberg](https://codeberg.org/Hammerklavier/Xray-pack/actions) 上，
-使用 Forgejo Actions。Runner 限制、所需 Secrets 和发布流程见 [CI.md](CI.md)。
+CI 运行在 [GitHub Actions](https://github.com/Hammerklavier-cn/Xray-pack/actions) 上。
+支持的平台、所需 Secrets 和发布流程见 [CI.md](CI.md)。
 
 ## 贡献
 
-欢迎在 [Codeberg](https://codeberg.org/Hammerklavier/Xray-pack) 提交 Issue 和
+欢迎在 [GitHub](https://github.com/Hammerklavier-cn/Xray-pack) 提交 Issue 和
 Pull Request。开发流程和 CI 检查见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证

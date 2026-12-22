@@ -1,11 +1,11 @@
 # 贡献指南 / Contributing
 
 感谢你愿意参与 Xray-pack！本项目托管在
-[Codeberg](https://codeberg.org/Hammerklavier/Xray-pack)，请在那里提交 Issue
+[GitHub](https://github.com/Hammerklavier-cn/Xray-pack)，请在那里提交 Issue
 和 Pull Request。
 
 Thanks for contributing! The project is hosted on
-[Codeberg](https://codeberg.org/Hammerklavier/Xray-pack); please open issues
+[GitHub](https://github.com/Hammerklavier-cn/Xray-pack); please open issues
 and pull requests there.
 
 ## 开发环境 / Development setup
@@ -14,7 +14,7 @@ and pull requests there.
 - Go（用于实际编译 Xray-core / v2ray-core）
 
 ```bash
-git clone ssh://git@codeberg.org/Hammerklavier/Xray-pack.git
+git clone git@github.com:Hammerklavier-cn/Xray-pack.git
 cd Xray-pack
 cargo build
 ```
@@ -29,7 +29,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 ```
 
-CI 会运行同样的检查（见 [`.forgejo/workflows/ci.yml`](.forgejo/workflows/ci.yml)）。
+CI 会运行同样的检查（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)）。
 提交前也可以运行：
 
 ```bash

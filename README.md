@@ -2,8 +2,8 @@
 
 [中文](README_zh.md)
 
-[![CI](https://codeberg.org/Hammerklavier/Xray-pack/actions/workflows/ci.yml/badge.svg)](https://codeberg.org/Hammerklavier/Xray-pack/actions/workflows/ci.yml)
-[![Release](https://codeberg.org/Hammerklavier/Xray-pack/badges/release.svg)](https://codeberg.org/Hammerklavier/Xray-pack/releases)
+[![CI](https://github.com/Hammerklavier-cn/Xray-pack/actions/workflows/ci.yml/badge.svg)](https://github.com/Hammerklavier-cn/Xray-pack/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Hammerklavier-cn/Xray-pack)](https://github.com/Hammerklavier-cn/Xray-pack/releases)
 
 A Rust-based tool to build and package [Xray-core](https://github.com/XTLS/Xray-core) and [V2Ray-core](https://github.com/v2fly/v2ray-core) with maximum flexibility and performance tuning.
 
@@ -142,14 +142,14 @@ and will include:
 
 ## CI / Releases
 
-CI runs on [Codeberg](https://codeberg.org/Hammerklavier/Xray-pack/actions) using
-Forgejo Actions. See [CI.md](CI.md) for the runner limits, required secrets, and
-how releases are produced.
+CI runs on [GitHub Actions](https://github.com/Hammerklavier-cn/Xray-pack/actions).
+See [CI.md](CI.md) for the supported platforms, required secrets, and how
+releases are produced.
 
 ## Contributing
 
 Issues and pull requests are welcome on
-[Codeberg](https://codeberg.org/Hammerklavier/Xray-pack). See
+[GitHub](https://github.com/Hammerklavier-cn/Xray-pack). See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and the checks
 run by CI.
 
