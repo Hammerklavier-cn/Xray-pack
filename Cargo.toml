@@ -34,7 +34,7 @@ sha2 = "=0.11.3"
 thiserror = "=2.0.21"
 tokio = { version = "=1.55.0", features = ["bytes", "fs", "full"] }
 which = "=8.0.7"
-zip = { version = "=9.10.0", default-features = false, features = ["aes-crypto", "deflate", "deflate-flate2"] }
+zip = { version = "=9.10.1", default-features = false, features = ["aes-crypto", "deflate", "deflate-flate2"] }
 
 [target.'cfg(not(target_os = "darwin"))'.dependencies]
 git2 = { version = "=0.22.0", features = [
